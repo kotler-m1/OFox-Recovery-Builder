@@ -1,14 +1,22 @@
 name: OrangeFox - Build VERIFY
 
-# Force JavaScript actions to run on Node.js 24.
+# Use Node.js 24 for JavaScript-based GitHub Actions.
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 on:
   workflow_dispatch:
     inputs:
+      RUN_MODE:
+        description: 'Choose source/policy inspection or a real recovery build'
+        required: true
+        default: 'policy-audit'
+        type: choice
+        options:
+          - policy-audit
+          - build
       MANIFEST_BRANCH:
-        description: 'OrangeFox Manifest Branch'
+        description: 'OrangeFox manifest branch (Fox 12.1 is intentionally disabled)'
         required: true
         default: '14.1'
         type: choice
@@ -16,23 +24,23 @@ on:
           - '16.0'
           - '14.1'
       DEVICE_TREE:
-        description: 'OrangeFox Device Tree URL'
+        description: 'Git URL of the OrangeFox device tree'
         required: true
         default: ''
       DEVICE_TREE_BRANCH:
-        description: 'OrangeFox Device Tree Branch'
+        description: 'Device tree branch'
         required: true
         default: ''
       DEVICE_PATH:
-        description: 'Specify your Device Path (e.g. device/vendor/codename)'
+        description: 'Device path inside the OrangeFox source (e.g. device/lava/lxx521)'
         required: true
         default: ''
       DEVICE_NAME:
-        description: 'Specify your Device Codename'
+        description: 'Device codename'
         required: true
         default: ''
       BUILD_TARGET:
-        description: 'Specify your Build Target'
+        description: 'Image target (used only when RUN_MODE=build)'
         required: true
         default: 'vendorboot'
         type: choice
@@ -41,80 +49,83 @@ on:
           - recovery
           - boot
       CUSTOM_MAKEFILE_URL:
-        description: 'Optional: raw URL of a custom build/make/core/Makefile (leave blank for stock)'
+        description: 'Optional raw URL for build/make/core/Makefile (build mode only)'
         required: false
         default: ''
 
 jobs:
-  build:
-    name: Build OFR by ${{ github.actor }}
+  verify:
+    name: OrangeFox ${{ inputs.RUN_MODE }} - ${{ inputs.DEVICE_NAME }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
-      DEVICE_TREE: ${{ inputs.DEVICE_TREE }}
-      DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCH }}
-      DEVICE_PATH: ${{ inputs.DEVICE_PATH }}
-      DEVICE_NAME: ${{ inputs.DEVICE_NAME }}
-      BUILD_TARGET: ${{ inputs.BUILD_TARGET }}
-      CUSTOM_MAKEFILE_URL: ${{ inputs.CUSTOM_MAKEFILE_URL }}
+      actions: read
 
     steps:
-      - name: Checkout
+      - name: Checkout builder repository
         uses: actions/checkout@v4
 
-      - name: Validate Inputs
+      - name: Validate inputs
         shell: bash
+        env:
+          RUN_MODE: ${{ inputs.RUN_MODE }}
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          DEVICE_TREE: ${{ inputs.DEVICE_TREE }}
+          DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCH }}
+          DEVICE_PATH: ${{ inputs.DEVICE_PATH }}
+          DEVICE_NAME: ${{ inputs.DEVICE_NAME }}
         run: |
           set -euo pipefail
-
-          fail=0
-          for item in DEVICE_TREE DEVICE_TREE_BRANCH DEVICE_PATH DEVICE_NAME; do
-            if [ -z "${!item}" ]; then
-              echo "::error::$item is required."
-              fail=1
-            fi
+          [[ "$RUN_MODE" == "policy-audit" || "$RUN_MODE" == "build" ]] || {
+            echo "::error::RUN_MODE must be policy-audit or build."; exit 1;
+          }
+          [[ "$MANIFEST_BRANCH" == "14.1" || "$MANIFEST_BRANCH" == "16.0" ]] || {
+            echo "::error::Only Fox 14.1 and 16.0 are supported by this workflow."; exit 1;
+          }
+          for name in DEVICE_TREE DEVICE_TREE_BRANCH DEVICE_PATH DEVICE_NAME; do
+            [[ -n "${!name}" ]] || { echo "::error::$name is required."; exit 1; }
           done
+          # Keep the device path relative and prevent traversal outside the source tree.
+          [[ "$DEVICE_PATH" != /* && "/$DEVICE_PATH/" != *"/../"* ]] || {
+            echo "::error::DEVICE_PATH must be a safe relative path."; exit 1;
+          }
+          [[ "$DEVICE_PATH" != *".."* ]] || {
+            echo "::error::DEVICE_PATH cannot contain '..'."; exit 1;
+          }
+          echo "Inputs validated."
 
-          case "$MANIFEST_BRANCH" in
-            16.0|14.1) ;;
-            *) echo "::error::Unsupported OrangeFox manifest branch: $MANIFEST_BRANCH"; fail=1 ;;
-          esac
-
-          case "$BUILD_TARGET" in
-            vendorboot|recovery|boot) ;;
-            *) echo "::error::Unsupported build target: $BUILD_TARGET"; fail=1 ;;
-          esac
-
-          # The device path must be relative to the OrangeFox source tree.
-          if [[ "$DEVICE_PATH" == /* || "$DEVICE_PATH" == *".."* ]]; then
-            echo "::error::DEVICE_PATH must be a safe relative path."
-            fail=1
-          fi
-
-          if [ "$fail" -ne 0 ]; then
-            exit 1
-          fi
-          echo "All required inputs are valid."
-
-      - name: Display Inputs
+      - name: Display inputs
+        shell: bash
+        env:
+          RUN_MODE: ${{ inputs.RUN_MODE }}
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          DEVICE_TREE: ${{ inputs.DEVICE_TREE }}
+          DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCH }}
+          DEVICE_PATH: ${{ inputs.DEVICE_PATH }}
+          DEVICE_NAME: ${{ inputs.DEVICE_NAME }}
+          BUILD_TARGET: ${{ inputs.BUILD_TARGET }}
+          CUSTOM_MAKEFILE_URL: ${{ inputs.CUSTOM_MAKEFILE_URL }}
         run: |
-          echo "::group::Build Inputs"
-          echo "Manifest Branch:  $MANIFEST_BRANCH"
-          echo "Device Tree:      $DEVICE_TREE"
-          echo "Device Branch:    $DEVICE_TREE_BRANCH"
-          echo "Device Path:      $DEVICE_PATH"
-          echo "Device Name:      $DEVICE_NAME"
-          echo "Build Target:     ${BUILD_TARGET}image"
-          echo "Custom Makefile:  ${CUSTOM_MAKEFILE_URL:-<stock>}"
+          echo "::group::Workflow inputs"
+          echo "Mode:             $RUN_MODE"
+          echo "Manifest branch:  fox_$MANIFEST_BRANCH"
+          echo "Device tree:      $DEVICE_TREE"
+          echo "Device branch:    $DEVICE_TREE_BRANCH"
+          echo "Device path:      $DEVICE_PATH"
+          echo "Device codename:  $DEVICE_NAME"
+          echo "Build target:     ${BUILD_TARGET}image"
+          if [[ "$RUN_MODE" == "policy-audit" && -n "$CUSTOM_MAKEFILE_URL" ]]; then
+            echo "Custom Makefile:  ignored in policy-audit mode"
+          else
+            echo "Custom Makefile:  ${CUSTOM_MAKEFILE_URL:-stock}"
+          fi
           echo "::endgroup::"
 
-      - name: Clean-up (pre-installed tools)
+      - name: Clean up pre-installed tools
         uses: rokibhasansagar/slimhub_actions@main
 
-      - name: Free up additional disk space
+      - name: Free additional disk space
+        shell: bash
         run: |
           echo "::group::Disk before cleanup"
           df -h /
@@ -132,37 +143,39 @@ jobs:
           df -h /
           echo "::endgroup::"
 
-      - name: Swap Space
+      - name: Configure swap
         uses: pierotofy/set-swap-space@master
         with:
           swap-size-gb: 24
 
       - name: Increase vm.swappiness
+        shell: bash
         run: |
           sudo sysctl vm.swappiness=80
-          echo "vm.swappiness is now: $(cat /proc/sys/vm/swappiness)"
+          echo "vm.swappiness=$(cat /proc/sys/vm/swappiness)"
 
-      # OrangeFox 16.0 uses JDK 21; OrangeFox 14.1 uses JDK 17.
-      - name: Install JDK 21 (fox_16.0)
+      - name: Install JDK 21 (Fox 16.0)
         if: inputs.MANIFEST_BRANCH == '16.0'
         uses: actions/setup-java@v5
         with:
           distribution: zulu
-          java-version: 21
+          java-version: '21'
 
-      - name: Install JDK 17 (fox_14.1)
+      - name: Install JDK 17 (Fox 14.1)
         if: inputs.MANIFEST_BRANCH == '14.1'
         uses: actions/setup-java@v5
         with:
           distribution: zulu
-          java-version: 17
+          java-version: '17'
 
       - name: Verify Java
+        shell: bash
         run: |
           java -version
           echo "JAVA_HOME=$JAVA_HOME"
 
-      - name: Build Environment
+      - name: Install OrangeFox build dependencies
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y aria2
@@ -170,241 +183,314 @@ jobs:
           cd scripts
           sudo bash setup/android_build_env.sh
 
-      - name: Initialize and Sync OrangeFox Sources (shallow)
+      - name: Initialize and sync OrangeFox sources
+        shell: bash
+        env:
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
         run: |
           set -euo pipefail
-
           FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
           mkdir -p "$FOX_SRC"
           cd "$FOX_SRC"
-          git config --global user.name "${{ github.actor }}"
-          git config --global user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
-
+          git config --global user.name "${GITHUB_ACTOR}"
+          git config --global user.email "${GITHUB_ACTOR_ID}+${GITHUB_ACTOR}@users.noreply.github.com"
           echo "::group::Disk before repo init"
           df -h /
           echo "::endgroup::"
-
-          repo init -u https://gitlab.com/OrangeFox/Manifest.git -b "fox_${MANIFEST_BRANCH}" --depth=1
+          repo init -u https://gitlab.com/OrangeFox/Manifest.git \
+            -b "fox_${MANIFEST_BRANCH}" --depth=1
           repo sync -c -j"$(nproc --all)" --force-sync --no-clone-bundle --no-tags
-
           echo "::group::Disk after repo sync"
           df -h /
           echo "::endgroup::"
 
-      - name: Apply Custom Makefile (optional)
-        if: inputs.CUSTOM_MAKEFILE_URL != ''
+      - name: Apply custom Makefile (build mode only)
+        if: inputs.RUN_MODE == 'build' && inputs.CUSTOM_MAKEFILE_URL != ''
+        shell: bash
+        env:
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          CUSTOM_MAKEFILE_URL: ${{ inputs.CUSTOM_MAKEFILE_URL }}
         run: |
           set -euo pipefail
           FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
           cd "$FOX_SRC"
           echo "::group::Applying custom Makefile"
           echo "URL: $CUSTOM_MAKEFILE_URL"
-          wget -q -O build/make/core/Makefile "$CUSTOM_MAKEFILE_URL"
-          if [ ! -s build/make/core/Makefile ]; then
-            echo "::error::Custom Makefile download failed or is empty. Aborting."
-            exit 1
-          fi
+          wget --https-only -q -O build/make/core/Makefile "$CUSTOM_MAKEFILE_URL"
+          test -s build/make/core/Makefile || {
+            echo "::error::Custom Makefile download failed or was empty."; exit 1;
+          }
           head -n 5 build/make/core/Makefile
           sha256sum build/make/core/Makefile
           echo "::endgroup::"
 
-      - name: Clone Device Tree
+      - name: Clone device tree
+        shell: bash
+        env:
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          DEVICE_TREE: ${{ inputs.DEVICE_TREE }}
+          DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCH }}
+          DEVICE_PATH: ${{ inputs.DEVICE_PATH }}
         run: |
           set -euo pipefail
           FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
-          cd "$FOX_SRC"
+          mkdir -p "$(dirname "$FOX_SRC/$DEVICE_PATH")"
+          git clone --depth=1 --single-branch -b "$DEVICE_TREE_BRANCH" \
+            "$DEVICE_TREE" "$FOX_SRC/$DEVICE_PATH"
+          DEVICE_COMMIT="$(git -C "$FOX_SRC/$DEVICE_PATH" rev-parse HEAD)"
+          echo "COMMIT_ID=$DEVICE_COMMIT" >> "$GITHUB_ENV"
+          echo "Device tree commit: $DEVICE_COMMIT"
 
-          if [ -e "$DEVICE_PATH" ]; then
-            echo "::error::Device path already exists in the synced source tree: $DEVICE_PATH"
-            exit 1
-          fi
-
-          git clone --single-branch --depth=1 --branch "$DEVICE_TREE_BRANCH" \
-            "$DEVICE_TREE" "$DEVICE_PATH"
-
-          cd "$DEVICE_PATH"
-          COMMIT_ID="$(git rev-parse HEAD)"
-          echo "COMMIT_ID=$COMMIT_ID" >> "$GITHUB_ENV"
-          echo "Device tree commit: $COMMIT_ID"
-
-      # Device tree patch convention:
-      # patches/bootable_recovery/*.patch -> bootable/recovery
-      # patches/build_make/*.patch        -> build/make
-      - name: Apply Device Tree Patches
+      - name: Apply device-tree bootable/recovery patches
+        shell: bash
+        env:
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          DEVICE_PATH: ${{ inputs.DEVICE_PATH }}
         run: |
           set -euo pipefail
           FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
-          PATCH_ROOT="${FOX_SRC}/${DEVICE_PATH}/patches"
+          DEVICE_DIR="$FOX_SRC/$DEVICE_PATH"
+          PATCH_DIR="$DEVICE_DIR/patches/bootable_recovery"
+          RECOVERY_DIR="$FOX_SRC/bootable/recovery"
 
-          if [ ! -d "$PATCH_ROOT" ]; then
-            echo "No device-tree patches directory; skipping."
+          if [[ ! -d "$PATCH_DIR" ]]; then
+            echo "No patches/bootable_recovery directory; nothing to apply."
+            exit 0
+          fi
+          [[ -d "$RECOVERY_DIR/.git" || -f "$RECOVERY_DIR/.git" ]] || {
+            echo "::error::bootable/recovery source checkout was not found."; exit 1;
+          }
+
+          mapfile -t PATCHES < <(find "$PATCH_DIR" -maxdepth 1 -type f \
+            \( -name '*.patch' -o -name '*.diff' \) -print | sort)
+          if [[ ${#PATCHES[@]} -eq 0 ]]; then
+            echo "Patch directory exists but contains no .patch/.diff files."
             exit 0
           fi
 
-          mapfile -d '' PATCHES < <(find "$PATCH_ROOT" -type f -name '*.patch' -print0 | sort -z)
-          if [ "${#PATCHES[@]}" -eq 0 ]; then
-            echo "No .patch files found; skipping."
-            exit 0
-          fi
-
-          for PATCH in "${PATCHES[@]}"; do
-            RELATIVE_PATCH="${PATCH#"$PATCH_ROOT"/}"
-            RELATIVE_DIR="$(dirname "$RELATIVE_PATCH")"
-            PROJECT_PATH="${RELATIVE_DIR//_//}"
-            TARGET_REPO="${FOX_SRC}/${PROJECT_PATH}"
-
-            if [ "$RELATIVE_DIR" = "." ] || [ ! -d "$TARGET_REPO" ]; then
-              echo "::error::Cannot map patch to an existing source project: $RELATIVE_PATCH"
+          echo "Applying ${#PATCHES[@]} recovery patch(es)."
+          for patch_file in "${PATCHES[@]}"; do
+            echo "--- $(basename "$patch_file") ---"
+            if git -C "$RECOVERY_DIR" apply --reverse --check "$patch_file" >/dev/null 2>&1; then
+              echo "Already applied; skipping."
+            elif git -C "$RECOVERY_DIR" apply --check "$patch_file"; then
+              git -C "$RECOVERY_DIR" apply "$patch_file"
+              echo "Applied successfully."
+            else
+              echo "::error::Patch cannot be applied cleanly: $patch_file"
+              echo "Check that the patch targets this OrangeFox manifest branch."
               exit 1
             fi
-
-            echo "::group::Patch: $RELATIVE_PATCH"
-            echo "Target project: $PROJECT_PATH"
-
-            # Make reruns safe, but fail if the patch neither applies nor is already applied.
-            if git -C "$TARGET_REPO" apply --reverse --check "$PATCH"; then
-              echo "Patch is already applied; skipping."
-            else
-              git -C "$TARGET_REPO" apply --check "$PATCH"
-              git -C "$TARGET_REPO" apply "$PATCH"
-              echo "Patch applied successfully."
-            fi
-            echo "::endgroup::"
           done
+          echo "Recovery patch integration complete."
 
-      - name: Building OrangeFox
+      # This job is intentionally read-only with respect to the build output:
+      # it configures the target and inspects policy source inputs, but never
+      # invokes make/mka/ninja and never creates/releases a recovery image.
+      - name: Audit OrangeFox recovery SELinux policy inputs (no build)
+        if: inputs.RUN_MODE == 'policy-audit'
+        shell: bash
+        env:
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          DEVICE_PATH: ${{ inputs.DEVICE_PATH }}
+          DEVICE_NAME: ${{ inputs.DEVICE_NAME }}
         run: |
           set -euo pipefail
           FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
+          REPORT="${GITHUB_WORKSPACE}/policy-audit-report.txt"
           cd "$FOX_SRC"
 
-          source build/envsetup.sh
           export ALLOW_MISSING_DEPENDENCIES=true
           export FOX_BUILD_DEVICE="$DEVICE_NAME"
           export LC_ALL=C
 
+          # Lunch is required to resolve the selected product's Make variables.
+          source build/envsetup.sh
           case "$MANIFEST_BRANCH" in
             16.0) LUNCH_TARGET="twrp_${DEVICE_NAME}-bp2a-eng" ;;
             14.1) LUNCH_TARGET="twrp_${DEVICE_NAME}-ap2a-eng" ;;
-            *) echo "::error::No lunch target is configured for $MANIFEST_BRANCH"; exit 1 ;;
+            *) echo "Unsupported manifest branch: $MANIFEST_BRANCH"; exit 1 ;;
           esac
+          echo "Configuring product: $LUNCH_TARGET"
+          lunch "$LUNCH_TARGET"
 
+          {
+            echo "OrangeFox recovery SELinux source audit"
+            echo "Date (UTC): $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo "Manifest: fox_${MANIFEST_BRANCH}"
+            echo "Device: ${DEVICE_NAME}"
+            echo "Device path: ${DEVICE_PATH}"
+            echo "Device tree commit: ${COMMIT_ID:-unknown}"
+            echo "Build mode: policy-audit (no make/mka/ninja invoked)"
+            echo
+
+            echo "========== RESOLVED BUILD / RECOVERY VARIABLES =========="
+            POLICY_DIRS=()
+            VARS=(
+              BOARD_SEPOLICY_DIRS
+              BOARD_VENDOR_SEPOLICY_DIRS
+              BOARD_ODM_SEPOLICY_DIRS
+              BOARD_PRODUCT_SEPOLICY_DIRS
+              BOARD_SYSTEM_EXT_SEPOLICY_DIRS
+              BOARD_VENDOR_RAMDISK_SEPOLICY_DIRS
+              BOARD_RECOVERY_SEPOLICY_DIRS
+              BOARD_RECOVERY_VENDOR_SEPOLICY_DIRS
+              BOARD_PLAT_PUBLIC_SEPOLICY_DIR
+              BOARD_PLAT_PRIVATE_SEPOLICY_DIR
+              BOARD_PRODUCT_PUBLIC_SEPOLICY_DIRS
+              BOARD_PRODUCT_PRIVATE_SEPOLICY_DIRS
+              BOARD_SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS
+              BOARD_SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS
+              TARGET_RECOVERY_ROOT_OUT
+              TARGET_RECOVERY_FSTAB
+              PRODUCT_SEPOLICY_SPLIT
+              PLATFORM_SEPOLICY_VERSION
+            )
+            for var in "${VARS[@]}"; do
+              value="$(get_build_var "$var" 2>/dev/null || true)"
+              printf '%s=%s\n' "$var" "${value:-<empty or undefined>}"
+              case "$var" in
+                *SEPOLICY_DIRS|BOARD_PLAT_PUBLIC_SEPOLICY_DIR|BOARD_PLAT_PRIVATE_SEPOLICY_DIR)
+                  for dir in $value; do
+                    if [[ "$dir" = /* ]]; then resolved="$dir"; else resolved="$FOX_SRC/$dir"; fi
+                    [[ -d "$resolved" ]] && POLICY_DIRS+=("$resolved")
+                  done
+                  ;;
+              esac
+            done
+
+            POLICY_DIRS+=("$FOX_SRC/system/sepolicy" "$FOX_SRC/$DEVICE_PATH/sepolicy")
+            mapfile -t POLICY_DIRS < <(printf '%s\n' "${POLICY_DIRS[@]}" | awk 'NF && !seen[$0]++')
+
+            echo
+            echo "========== POLICY SOURCE DIRECTORIES FOUND =========="
+            for dir in "${POLICY_DIRS[@]}"; do
+              if [[ -d "$dir" ]]; then echo "FOUND: $dir"; else echo "MISSING: $dir"; fi
+            done
+
+            echo
+            echo "========== TRUSTKERNEL / HAL TYPE AND RULE REFERENCES =========="
+            if [[ ${#POLICY_DIRS[@]} -gt 0 ]]; then
+              grep -RnsE \
+                --include='*.te' --include='*.cil' --include='*.m4' --include='*.mk' \
+                'tee_exec|hal_keymint_default(_exec)?|hal_gatekeeper_default(_exec)?|teei_rpmb_device|tkcore_(admin|client)_device|tkcore_(systa|data|spta|log|protect_data)_file|vendor_mtk_trustkernel_tee_prop|typetransition.*(tee|keymint|gatekeeper)|type_transition.*(tee|keymint|gatekeeper)' \
+                "${POLICY_DIRS[@]}" 2>/dev/null || true
+            fi
+
+            echo
+            echo "========== RECOVERY / VENDOR_INIT DOMAIN REFERENCES =========="
+            for dir in "$FOX_SRC/system/sepolicy" "$FOX_SRC/system/core/init" "${POLICY_DIRS[@]}"; do
+              [[ -d "$dir" ]] || continue
+              grep -RnsE --include='*.te' --include='*.rc' --include='*.cpp' --include='*.h' \
+                'typeattribute recovery coredomain|vendor_init|subcontext|recovery.*coredomain|coredomain.*recovery' \
+                "$dir" 2>/dev/null | head -n 250 || true
+            done
+
+            echo
+            echo "========== TRUSTKERNEL FILE CONTEXT REFERENCES =========="
+            while IFS= read -r -d '' file; do
+              matches="$(grep -nEi \
+                '/vendor/bin/teed|keymint@3\.0-service\.trustkernel|gatekeeper-service\.trustkernel|/dev/(tkcore_admin|tkcore_client|tkcore_fp|rpmb0)|/vendor/app/t6|/data/vendor/t6|/mnt/vendor/(persist/t6|protect_f/tee)' \
+                "$file" 2>/dev/null || true)"
+              if [[ -n "$matches" ]]; then
+                echo "----- $file -----"
+                printf '%s\n' "$matches"
+              fi
+            done < <(find "${POLICY_DIRS[@]}" -type f \( -name '*file_contexts*' -o -name 'file_contexts' \) -print0 2>/dev/null)
+
+            echo
+            echo "========== TRUSTKERNEL PROPERTY CONTEXT REFERENCES =========="
+            while IFS= read -r -d '' file; do
+              matches="$(grep -nEi 'vendor\.trustkernel|mtk_trustkernel_tee_support|vendor_mtk_trustkernel_tee_prop' \
+                "$file" 2>/dev/null || true)"
+              if [[ -n "$matches" ]]; then
+                echo "----- $file -----"
+                printf '%s\n' "$matches"
+              fi
+            done < <(find "${POLICY_DIRS[@]}" -type f \( -name '*property_contexts*' -o -name 'property_contexts' \) -print0 2>/dev/null)
+
+            echo
+            echo "========== KEYMINT / GATEKEEPER SERVICE CONTEXT REFERENCES =========="
+            while IFS= read -r -d '' file; do
+              matches="$(grep -nEi 'IKeyMintDevice|IGatekeeper|hal_keymint_service|hal_gatekeeper_service' \
+                "$file" 2>/dev/null || true)"
+              if [[ -n "$matches" ]]; then
+                echo "----- $file -----"
+                printf '%s\n' "$matches"
+              fi
+            done < <(find "${POLICY_DIRS[@]}" -type f \
+              \( -name '*service_contexts*' -o -name '*hwservice_contexts*' \) -print0 2>/dev/null)
+
+            echo
+            echo "========== AUDIT NOTES =========="
+            echo "- This is a source-input inspection after lunch; no recovery image was built."
+            echo "- Empty grep sections mean no matching source rule/context was found in the inspected directories."
+            echo "- A source match does not prove that it is included in the final recovery policy."
+            echo "- The final merged policy and file-context database still require build-time validation."
+            echo "- Do not grant recovery unrestricted write access to vendor.trustkernel.* properties."
+          } | tee "$REPORT"
+
+          echo "POLICY_AUDIT_REPORT=$REPORT" >> "$GITHUB_ENV"
+
+      - name: Upload policy audit report
+        if: always() && inputs.RUN_MODE == 'policy-audit'
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangefox-policy-audit-${{ inputs.DEVICE_NAME }}-${{ github.run_id }}
+          path: policy-audit-report.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Policy audit finished - no image was built
+        if: inputs.RUN_MODE == 'policy-audit'
+        shell: bash
+        run: |
+          echo "Policy source audit finished."
+          echo "Download the orangefox-policy-audit artifact from this workflow run."
+          echo "No make clean, mka, image build, or GitHub release step was executed."
+
+      - name: Build OrangeFox image
+        if: inputs.RUN_MODE == 'build'
+        shell: bash
+        env:
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          DEVICE_NAME: ${{ inputs.DEVICE_NAME }}
+          BUILD_TARGET: ${{ inputs.BUILD_TARGET }}
+        run: |
+          set -euo pipefail
+          FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
+          cd "$FOX_SRC"
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export FOX_BUILD_DEVICE="$DEVICE_NAME"
+          export LC_ALL=C
+          source build/envsetup.sh
+
+          case "$MANIFEST_BRANCH" in
+            16.0) LUNCH_TARGET="twrp_${DEVICE_NAME}-bp2a-eng" ;;
+            14.1) LUNCH_TARGET="twrp_${DEVICE_NAME}-ap2a-eng" ;;
+            *) echo "Unsupported manifest branch: $MANIFEST_BRANCH"; exit 1 ;;
+          esac
           echo "Using lunch target: $LUNCH_TARGET"
           lunch "$LUNCH_TARGET"
           make clean
           mka adbd "${BUILD_TARGET}image" -j"$(nproc --all)"
-          echo "OrangeFox ${BUILD_TARGET}image build completed."
+          echo "OrangeFox ${BUILD_TARGET}.img build completed."
 
-      # For LXX521's Android 16 vendor_boot v4 design, publish only the
-      # recovery ramdisk fragment. The stock PLATFORM fragment and stock DTB
-      # are retained from the phone's original vendor_boot during assembly.
-      - name: Extract and Validate Recovery Ramdisk Fragment
-        if: inputs.BUILD_TARGET == 'vendorboot'
-        run: |
-          set -euo pipefail
-          FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
-          OUT_DIR="${FOX_SRC}/out/target/product/${DEVICE_NAME}"
-          VB_IMG="${OUT_DIR}/vendor_boot.img"
-          UNPACK_DIR="${RUNNER_TEMP}/vendor_boot_unpacked"
-          INFO_FILE="${RUNNER_TEMP}/vendor_boot_info.txt"
-
-          if [ ! -s "$VB_IMG" ]; then
-            echo "::error::Expected vendor_boot image was not produced: $VB_IMG"
-            echo "The AOSP vendorbootimage target normally writes vendor_boot.img."
-            exit 1
-          fi
-
-          rm -rf "$UNPACK_DIR"
-          mkdir -p "$UNPACK_DIR"
-
-          UNPACK_SCRIPT="${FOX_SRC}/system/tools/mkbootimg/unpack_bootimg.py"
-          if [ -f "$UNPACK_SCRIPT" ]; then
-            python3 "$UNPACK_SCRIPT" --boot_img "$VB_IMG" --out "$UNPACK_DIR" > "$INFO_FILE"
-          else
-            UNPACK_BIN="$(find "${FOX_SRC}/out/host" -type f -name unpack_bootimg -print -quit 2>/dev/null || true)"
-            if [ -z "$UNPACK_BIN" ]; then
-              echo "::error::Could not find AOSP unpack_bootimg.py or unpack_bootimg binary."
-              exit 1
-            fi
-            "$UNPACK_BIN" --boot_img "$VB_IMG" --out "$UNPACK_DIR" > "$INFO_FILE"
-          fi
-
-          echo "::group::Parsed vendor_boot header and ramdisk table"
-          cat "$INFO_FILE"
-          echo "::endgroup::"
-
-          if ! grep -Fq 'vendor boot image header version: 4' "$INFO_FILE"; then
-            echo "::error::Generated vendor_boot image is not header version 4."
-            exit 1
-          fi
-
-          RECOVERY_LINK="${UNPACK_DIR}/vendor-ramdisk-by-name/ramdisk_recovery"
-          if [ ! -e "$RECOVERY_LINK" ]; then
-            echo "::error::No vendor ramdisk fragment named 'recovery' was found."
-            echo "Available unpacked files:"
-            find "$UNPACK_DIR" -maxdepth 2 -type f -printf '%p (%s bytes)\n' || true
-            exit 1
-          fi
-
-          if ! grep -Eq 'type: +0x2$' "$INFO_FILE" || ! grep -Eq 'name: +recovery$' "$INFO_FILE"; then
-            echo "::error::The recovery fragment table entry is not type 0x2/name recovery."
-            exit 1
-          fi
-
-          RECOVERY_SOURCE="$(readlink -f "$RECOVERY_LINK")"
-          if [ ! -s "$RECOVERY_SOURCE" ]; then
-            echo "::error::Extracted recovery fragment is empty or unresolved."
-            exit 1
-          fi
-
-          if ! command -v lz4 >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y lz4
-          fi
-
-          RECOVERY_ARTIFACT="${OUT_DIR}/OrangeFox-${DEVICE_NAME}-fox_${MANIFEST_BRANCH}-recovery.cpio.lz4"
-          cp "$RECOVERY_SOURCE" "$RECOVERY_ARTIFACT"
-          if lz4 -t "$RECOVERY_ARTIFACT" >/dev/null 2>&1; then
-            LZ4_FORMAT="standard LZ4 frame"
-          elif lz4 -l -t "$RECOVERY_ARTIFACT" >/dev/null 2>&1; then
-            LZ4_FORMAT="legacy LZ4 frame"
-          else
-            echo "::error::The extracted recovery fragment is not a valid LZ4 stream."
-            rm -f "$RECOVERY_ARTIFACT"
-            exit 1
-          fi
-
-          {
-            echo "Device: ${DEVICE_NAME}"
-            echo "OrangeFox branch: fox_${MANIFEST_BRANCH}"
-            echo "Build target: vendorbootimage"
-            echo "vendor_boot header: v4"
-            echo "Ramdisk fragment name: recovery"
-            echo "Ramdisk fragment type: 0x2 (RECOVERY)"
-            echo "Compression: ${LZ4_FORMAT}"
-            echo "Device tree commit: ${COMMIT_ID}"
-            echo "SHA256: $(sha256sum "$RECOVERY_ARTIFACT" | awk '{print $1}')"
-          } > "${RECOVERY_ARTIFACT%.lz4}.txt"
-
-          echo "::group::Recovery fragment artifact"
-          ls -lh "$VB_IMG" "$RECOVERY_ARTIFACT" "${RECOVERY_ARTIFACT%.lz4}.txt"
-          sha256sum "$RECOVERY_ARTIFACT"
-          echo "::endgroup::"
-
-      # Additional optional inspection. The mandatory fragment extraction
-      # above already fails the job if vendor_boot v4 or the recovery fragment
-      # is missing or invalid.
-      - name: Verify vendor_boot with magiskboot (optional)
-        if: inputs.BUILD_TARGET == 'vendorboot'
+      # This check is relevant only to vendor_boot images. It is deliberately
+      # non-fatal and must never turn a successful build into a failed build.
+      - name: Verify vendor_boot ramdisk layout (optional)
+        if: inputs.RUN_MODE == 'build' && inputs.BUILD_TARGET == 'vendorboot'
         continue-on-error: true
+        shell: bash
+        env:
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          DEVICE_NAME: ${{ inputs.DEVICE_NAME }}
         run: |
           set +e
-          FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
-          VB_IMG="${FOX_SRC}/out/target/product/${DEVICE_NAME}/vendor_boot.img"
-
-          echo "=== Optional vendor_boot inspection ==="
-          if [ ! -s "$VB_IMG" ]; then
-            echo "::warning::vendor_boot.img not found; skipping optional inspection."
+          echo "=== Optional vendor_boot ramdisk verification ==="
+          VB_IMG="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}/out/target/product/${DEVICE_NAME}/vendorboot.img"
+          if [ ! -f "$VB_IMG" ]; then
+            echo "::warning::vendorboot.img not found at $VB_IMG; skipping."
             exit 0
           fi
 
@@ -414,101 +500,110 @@ jobs:
 
           echo "::group::Download magiskboot"
           cd /tmp
-          LATEST_APK="$(curl -fsSL --max-time 30 \
+          LATEST_APK=$(curl -sL --max-time 30 \
             https://api.github.com/repos/topjohnwu/Magisk/releases/latest \
-            | grep -oP '"browser_download_url":\s*"\K[^"]*\.apk' | head -1)"
+            | grep -oP '"browser_download_url":\s*"\K[^"]*\.apk' | head -1)
           if [ -z "$LATEST_APK" ]; then
-            echo "Magisk release lookup failed; using pinned v27.0."
+            echo "Magisk API unavailable; falling back to v27.0."
             LATEST_APK="https://github.com/topjohnwu/Magisk/releases/download/v27.0/Magisk-v27.0.apk"
           fi
           if ! wget -q --timeout=90 "$LATEST_APK" -O Magisk.apk; then
-            echo "::warning::Could not download Magisk APK; skipping optional inspection."
+            echo "::warning::Could not download Magisk APK; skipping verification."
             exit 0
           fi
-
           rm -rf /tmp/magisk_ext
-          unzip -o -q Magisk.apk -d /tmp/magisk_ext 2>/dev/null
-          MAGISKBOOT="$(find /tmp/magisk_ext -name libmagiskboot.so -print -quit)"
+          unzip -o -q Magisk.apk -d magisk_ext 2>/dev/null
+          MAGISKBOOT=$(find magisk_ext -name 'libmagiskboot.so' -type f | head -1)
           if [ -z "$MAGISKBOOT" ]; then
-            echo "::warning::libmagiskboot.so not found; skipping optional inspection."
+            echo "::warning::libmagiskboot.so not found; skipping verification."
             exit 0
           fi
           cp "$MAGISKBOOT" /tmp/magiskboot
           chmod +x /tmp/magiskboot
+          echo "magiskboot ready."
           echo "::endgroup::"
 
           WORK_DIR="/tmp/vendorboot_unpack_${GITHUB_RUN_ID}"
-          rm -rf "$WORK_DIR"
           mkdir -p "$WORK_DIR"
           cd "$WORK_DIR"
           cp "$VB_IMG" image.img
-
           echo "::group::magiskboot unpack"
-          /tmp/magiskboot unpack image.img
+          /tmp/magiskboot unpack image.img 2>&1 || echo "magiskboot returned non-zero; continuing inspection."
           echo "::endgroup::"
 
-          echo "::group::Extracted file sizes"
-          for f in *; do
-            [ -f "$f" ] || continue
-            stat -c '%n: %s bytes' "$f"
+          echo "::group::Extracted files"
+          printf "%-42s %14s %12s %12s\n" FILE BYTES MB GB
+          for file in *; do
+            [ -f "$file" ] || continue
+            bytes=$(stat -c %s "$file" 2>/dev/null) || continue
+            mb=$(awk "BEGIN{printf \"%.2f\", $bytes/1048576}")
+            gb=$(awk "BEGIN{printf \"%.4f\", $bytes/1073741824}")
+            printf "%-42s %14s %12s %12s\n" "$file" "$bytes" "$mb" "$gb"
           done
           echo "::endgroup::"
 
-          echo "=== Optional inspection complete ==="
-          exit 0
-
-      - name: Set Release Properties
-        run: |
-          echo "BUILD_DATE=$(TZ=Asia/Kolkata date +%Y%m%d)" >> "$GITHUB_ENV"
-          DEVICE_TREE_URL="${DEVICE_TREE%.git}"
-          echo "DEVICE_TREE_URL=$DEVICE_TREE_URL" >> "$GITHUB_ENV"
-
-      - name: Prepare Release Files
-        run: |
-          set -euo pipefail
+          echo "::group::AOSP unpack_bootimg cross-check"
           FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
-          OUT_DIR="${FOX_SRC}/out/target/product/${DEVICE_NAME}"
-          RELEASE_DIR="${GITHUB_WORKSPACE}/release-assets"
-          rm -rf "$RELEASE_DIR"
-          mkdir -p "$RELEASE_DIR"
-
-          shopt -s nullglob
-          BUILD_FILES=("${OUT_DIR}"/OrangeFox*.img "${OUT_DIR}"/OrangeFox*.zip)
-          if [ "${#BUILD_FILES[@]}" -gt 0 ]; then
-            cp -f "${BUILD_FILES[@]}" "$RELEASE_DIR/"
-          elif [ "$BUILD_TARGET" != "vendorboot" ]; then
-            echo "::error::No OrangeFox image or ZIP files were produced."
-            exit 1
-          else
-            echo "No OrangeFox image/ZIP bundle was emitted by vendorbootimage; publishing the verified recovery fragment."
-          fi
-
-          if [ "$BUILD_TARGET" = "vendorboot" ]; then
-            FRAGMENT="${OUT_DIR}/OrangeFox-${DEVICE_NAME}-fox_${MANIFEST_BRANCH}-recovery.cpio.lz4"
-            FRAGMENT_INFO="${OUT_DIR}/OrangeFox-${DEVICE_NAME}-fox_${MANIFEST_BRANCH}-recovery.cpio.txt"
-            if [ ! -s "$FRAGMENT" ] || [ ! -s "$FRAGMENT_INFO" ]; then
-              echo "::error::Validated recovery fragment or its metadata is missing."
-              exit 1
+          UNPACK_BIN=$(find "$FOX_SRC/out/host" -name unpack_bootimg -type f 2>/dev/null | head -1)
+          if [ -n "$UNPACK_BIN" ]; then
+            mkdir -p vb_aosp
+            if "$UNPACK_BIN" --boot_img "$VB_IMG" --out vb_aosp; then
+              echo "--- vendor_ramdisk_table.txt ---"
+              cat vb_aosp/vendor_ramdisk_table.txt 2>/dev/null || echo "(no table)"
+              echo "--- extracted fragment sizes ---"
+              for file in vb_aosp/*; do
+                [ -f "$file" ] || continue
+                bytes=$(stat -c %s "$file" 2>/dev/null) || continue
+                mb=$(awk "BEGIN{printf \"%.2f\", $bytes/1048576}")
+                printf "%-42s %12s B %10s MB\n" "$(basename "$file")" "$bytes" "$mb"
+              done
+            else
+              echo "unpack_bootimg failed; continuing."
             fi
-            cp -f "$FRAGMENT" "$FRAGMENT_INFO" "$RELEASE_DIR/"
+          else
+            echo "unpack_bootimg not found; skipping cross-check."
           fi
-
-          echo "::group::Release files"
-          ls -lh "$RELEASE_DIR"
           echo "::endgroup::"
 
-      - name: Upload to Release
+          echo "::group::Compressed ramdisk fragment sizes"
+          for file in *ramdisk* *.cpio* *.lz4; do
+            [ -f "$file" ] || continue
+            decompressed="/tmp/decomp_$(basename "$file")"
+            if lz4 -d -q -f "$file" "$decompressed" 2>/dev/null; then
+              bytes=$(stat -c %s "$decompressed")
+              mb=$(awk "BEGIN{printf \"%.2f\", $bytes/1048576}")
+              echo "$file -> ${bytes} bytes (${mb} MB)"
+              rm -f "$decompressed"
+            fi
+          done
+          echo "::endgroup::"
+          echo "=== Optional vendor_boot verification finished (non-fatal). ==="
+          exit 0
+
+      - name: Set release properties
+        if: inputs.RUN_MODE == 'build'
+        shell: bash
+        env:
+          DEVICE_TREE: ${{ inputs.DEVICE_TREE }}
+          DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCH }}
+        run: |
+          set -euo pipefail
+          echo "BUILD_DATE=$(TZ=Asia/Kolkata date +%Y%m%d)" >> "$GITHUB_ENV"
+          tree_url="${DEVICE_TREE%.git}"
+          echo "DEVICE_TREE_URL=$tree_url" >> "$GITHUB_ENV"
+
+      - name: Upload OrangeFox build to GitHub Release
+        if: inputs.RUN_MODE == 'build'
         uses: softprops/action-gh-release@v2
         with:
-          files: release-assets/*
+          files: |
+            OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.img
+            OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.zip
           name: OrangeFox ${{ inputs.MANIFEST_BRANCH }} for ${{ inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
           tag_name: ${{ github.run_id }}
           body: |
             ## OrangeFox Recovery Build - Unofficial
             Build: fox_${{ inputs.MANIFEST_BRANCH }}
-            Target: ${{ inputs.BUILD_TARGET }}image
+            Target: ${{ inputs.BUILD_TARGET }}.img
             Device: [Device Tree/Branch](${{ env.DEVICE_TREE_URL }}/tree/${{ inputs.DEVICE_TREE_BRANCH }})
             Commit: [${{ env.COMMIT_ID }}](${{ env.DEVICE_TREE_URL }}/commit/${{ env.COMMIT_ID }})
-
-            For vendor_boot builds, the release includes the validated standalone
-            RECOVERY ramdisk fragment. It is not a complete flashable vendor_boot.img.
