@@ -284,6 +284,21 @@ jobs:
           done
           echo "Recovery patch integration complete."
 
+      - name: Apply remaining device-tree source patches
+        shell: bash
+        env:
+          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+          DEVICE_PATH: ${{ inputs.DEVICE_PATH }}
+        run: |
+          set -euo pipefail
+          FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
+          DEVICE_DIR="$FOX_SRC/$DEVICE_PATH"
+          PATCH_HELPER="$DEVICE_DIR/scripts/apply-source-patches.sh"
+          [[ -x "$PATCH_HELPER" ]] || {
+            echo "::error::Device-tree patch helper is missing or not executable: $PATCH_HELPER"; exit 1;
+          }
+          "$PATCH_HELPER" "$FOX_SRC"
+
       # This job is intentionally read-only with respect to the build output:
       # it configures the target and inspects policy source inputs, but never
       # invokes make/mka/ninja and never creates/releases a recovery image.
