@@ -190,16 +190,27 @@ jobs:
         run: |
           set -euo pipefail
           FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
-          mkdir -p "$FOX_SRC"
-          cd "$FOX_SRC"
+          mkdir -p "${GITHUB_WORKSPACE}/OrangeFox"
           git config --global user.name "${GITHUB_ACTOR}"
           git config --global user.email "${GITHUB_ACTOR_ID}+${GITHUB_ACTOR}@users.noreply.github.com"
           echo "::group::Disk before repo init"
           df -h /
           echo "::endgroup::"
-          repo init -u https://gitlab.com/OrangeFox/Manifest.git \
-            -b "fox_${MANIFEST_BRANCH}" --depth=1
-          repo sync -c -j"$(nproc --all)" --force-sync --no-clone-bundle --no-tags
+          if [[ "$MANIFEST_BRANCH" == "16.0" ]]; then
+            mkdir -p "$FOX_SRC"
+            cd "$FOX_SRC"
+            repo init -u https://gitlab.com/OrangeFox/Manifest.git \
+              -b fox_16.0 --depth=1
+            repo sync -c -j"$(nproc --all)" --force-sync --no-clone-bundle --no-tags
+          elif [[ "$MANIFEST_BRANCH" == "14.1" ]]; then
+            SYNC_DIR="${GITHUB_WORKSPACE}/OrangeFox/sync"
+            git clone --depth=1 https://gitlab.com/OrangeFox/sync.git "$SYNC_DIR"
+            cd "$SYNC_DIR"
+            bash ./orangefox_sync.sh --branch 14.1 --path "$FOX_SRC"
+          else
+            echo "::error::Unsupported manifest branch: $MANIFEST_BRANCH"
+            exit 1
+          fi
           echo "::group::Disk after repo sync"
           df -h /
           echo "::endgroup::"
