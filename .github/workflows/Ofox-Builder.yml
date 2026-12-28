@@ -35,11 +35,6 @@ on:
         - vendorboot
         - recovery
         - boot
-      ENABLE_CCACHE:
-        description: 'Enable ccache (25 GB)'
-        required: true
-        default: true
-        type: boolean
       CUSTOM_MAKEFILE_URL:
         description: 'Optional: raw URL of a custom build/make/core/Makefile (leave blank to use patch)'
         required: false
@@ -51,7 +46,6 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
     permissions:
       contents: write
     steps:
@@ -77,7 +71,6 @@ jobs:
         echo "Device Path:      ${{ inputs.DEVICE_PATH }}"
         echo "Device Name:      ${{ inputs.DEVICE_NAME }}"
         echo "Build Target:     ${{ inputs.BUILD_TARGET }}image"
-        echo "ccache Enabled:   ${{ inputs.ENABLE_CCACHE }} (25 GB max)"
         echo "Custom Makefile:  ${{ inputs.CUSTOM_MAKEFILE_URL }}"
         echo "::endgroup::"
 
@@ -102,10 +95,10 @@ jobs:
         df -h /
         echo "::endgroup::"
 
-    - name: Swap Space (18 GB)
+    - name: Swap Space (24 GB)
       uses: pierotofy/set-swap-space@master
       with:
-        swap-size-gb: 18
+        swap-size-gb: 24
 
     - name: Increase vm.swappiness
       run: |
@@ -126,27 +119,10 @@ jobs:
     - name: Build Environment
       run: |
         sudo apt-get update
-        sudo apt-get install -y aria2 ccache
+        sudo apt-get install -y aria2
         git clone https://gitlab.com/OrangeFox/misc/scripts.git -b master
         cd scripts
         sudo bash setup/android_build_env.sh
-
-    - name: Restore ccache
-      if: inputs.ENABLE_CCACHE
-      uses: actions/cache@v4
-      with:
-        path: ${{ env.CCACHE_DIR }}
-        key: ofox16-ccache-${{ inputs.DEVICE_NAME }}-${{ github.run_id }}
-        restore-keys: |
-          ofox16-ccache-${{ inputs.DEVICE_NAME }}-
-
-    - name: Configure ccache (25 GB)
-      if: inputs.ENABLE_CCACHE
-      run: |
-        mkdir -p "${CCACHE_DIR}"
-        ccache -M 25G
-        ccache -z
-        ccache -s
 
     - name: Initialize and Sync OrangeFox Sources (fox_16.0 shallow)
       run: |
@@ -226,13 +202,6 @@ jobs:
         export ALLOW_MISSING_DEPENDENCIES=true
         export FOX_BUILD_DEVICE=${{ inputs.DEVICE_NAME }}
         export LC_ALL=C
-        if [ "${{ inputs.ENABLE_CCACHE }}" = "true" ]; then
-          export USE_CCACHE=1
-          export CCACHE_EXEC=/usr/bin/ccache
-          export CCACHE_DIR="${CCACHE_DIR}"
-        else
-          export USE_CCACHE=0
-        fi
         set -e
 
         LUNCH_TARGET="twrp_${{ inputs.DEVICE_NAME }}-bp2a-eng"
@@ -242,12 +211,6 @@ jobs:
         make clean
         mka adbd ${{ inputs.BUILD_TARGET }}image -j$(nproc --all)
         echo "Done building OrangeFox ${{ inputs.BUILD_TARGET }}.img"
-
-        if [ "${{ inputs.ENABLE_CCACHE }}" = "true" ]; then
-          echo "::group::ccache stats"
-          ccache -s
-          echo "::endgroup::"
-        fi
 
     - name: Set Release Properties
       run: |
