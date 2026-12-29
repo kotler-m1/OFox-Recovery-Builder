@@ -198,12 +198,18 @@ jobs:
         sha256sum build/make/core/Makefile
         echo "::endgroup::"
 
-    - name: Apply prebuilt vendor ramdisk patch (fox_16.0)
-      if: inputs.MANIFEST_BRANCH == '16.0' && inputs.CUSTOM_MAKEFILE_URL == ''
+    - name: Apply prebuilt vendor ramdisk patch
+      if: inputs.CUSTOM_MAKEFILE_URL == ''
       run: |
-        FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_16.0"
-        PATCH="${FOX_SRC}/${{ inputs.DEVICE_PATH }}/patches/0002-lxx521-prebuilt-vendor-ramdisk-fox16.patch"
+        FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}"
+        PATCH_DIR="${FOX_SRC}/${{ inputs.DEVICE_PATH }}/patches"
+        if [ "${{ inputs.MANIFEST_BRANCH }}" = "14.1" ] && [ -f "${PATCH_DIR}/0002-lxx521-prebuilt-vendor-ramdisk-fox14.patch" ]; then
+          PATCH="${PATCH_DIR}/0002-lxx521-prebuilt-vendor-ramdisk-fox14.patch"
+        else
+          PATCH="${PATCH_DIR}/0002-lxx521-prebuilt-vendor-ramdisk-fox16.patch"
+        fi
         if [ -f "$PATCH" ]; then
+          echo "Applying patch: $PATCH"
           git -C "${FOX_SRC}/build/make" apply --check "$PATCH"
           git -C "${FOX_SRC}/build/make" apply "$PATCH"
           sha256sum "$PATCH"
@@ -212,12 +218,17 @@ jobs:
           exit 1
         fi
 
-    - name: Apply TrustKernel early decrypt patch (fox_16.0)
-      if: inputs.MANIFEST_BRANCH == '16.0'
+    - name: Apply TrustKernel early decrypt patch
       run: |
-        FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_16.0"
-        PATCH="${FOX_SRC}/${{ inputs.DEVICE_PATH }}/patches/0001-lxx521-trustkernel-early-decrypt-fox16.patch"
+        FOX_SRC="${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}"
+        PATCH_DIR="${FOX_SRC}/${{ inputs.DEVICE_PATH }}/patches"
+        if [ "${{ inputs.MANIFEST_BRANCH }}" = "14.1" ] && [ -f "${PATCH_DIR}/0001-lxx521-trustkernel-early-decrypt-fox14.patch" ]; then
+          PATCH="${PATCH_DIR}/0001-lxx521-trustkernel-early-decrypt-fox14.patch"
+        else
+          PATCH="${PATCH_DIR}/0001-lxx521-trustkernel-early-decrypt-fox16.patch"
+        fi
         if [ -f "$PATCH" ]; then
+          echo "Applying patch: $PATCH"
           git -C "${FOX_SRC}/bootable/recovery" apply --check "$PATCH"
           git -C "${FOX_SRC}/bootable/recovery" apply "$PATCH"
           sha256sum "$PATCH"
