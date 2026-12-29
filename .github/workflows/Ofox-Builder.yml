@@ -95,15 +95,14 @@ jobs:
         df -h /
         echo "::endgroup::"
 
-    - name: Swap Space (15 GB)
+    - name: Swap Space
       uses: pierotofy/set-swap-space@master
       with:
-        swap-size-gb: 15
+        swap-size-gb: 24
 
     - name: Tune swappiness
       run: |
-        sudo sysctl -w vm.swappiness=10
-        sudo sysctl -w vm.vfs_cache_pressure=50
+        sudo sysctl -w vm.swappiness=60
         swapon --show
 
     - name: Install JDK 21 (fox_16.0)
