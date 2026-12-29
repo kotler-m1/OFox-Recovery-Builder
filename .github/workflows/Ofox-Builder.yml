@@ -95,15 +95,21 @@ jobs:
         df -h /
         echo "::endgroup::"
 
-    - name: Swap Space (24 GB)
+    - name: Swap Space (15 GB)
       uses: pierotofy/set-swap-space@master
       with:
-        swap-size-gb: 24
+        swap-size-gb: 15
 
-    - name: Increase vm.swappiness
+    - name: Tune swappiness & add zram
       run: |
-        sudo sysctl vm.swappiness=80
-        echo "vm.swappiness is now: $(cat /proc/sys/vm/swappiness)"
+        sudo sysctl -w vm.swappiness=10
+        sudo sysctl -w vm.vfs_cache_pressure=50
+        sudo modprobe zram
+        echo lz4 | sudo tee /sys/block/zram0/comp_algorithm
+        echo 8G  | sudo tee /sys/block/zram0/disksize
+        sudo mkswap /dev/zram0
+        sudo swapon -p 100 /dev/zram0
+        swapon --show
 
     - name: Install JDK 21 (fox_16.0)
       uses: actions/setup-java@v4
@@ -201,6 +207,8 @@ jobs:
         source build/envsetup.sh
         export ALLOW_MISSING_DEPENDENCIES=true
         export FOX_BUILD_DEVICE=${{ inputs.DEVICE_NAME }}
+        export FOX_DELETE_MAGISK_ADDON=1
+        export FOX_DELETE_AROMAFM=1
         export LC_ALL=C
         set -e
 
@@ -208,7 +216,6 @@ jobs:
         echo "Using lunch target: $LUNCH_TARGET"
 
         lunch "$LUNCH_TARGET"
-        make clean
         mka adbd ${{ inputs.BUILD_TARGET }}image -j$(nproc --all)
         echo "Done building OrangeFox ${{ inputs.BUILD_TARGET }}.img"
 
