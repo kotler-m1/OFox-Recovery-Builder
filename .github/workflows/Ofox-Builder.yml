@@ -100,7 +100,7 @@ jobs:
       with:
         swap-size-gb: 15
 
-    - name: Tune swappiness & add zram
+    - name: Tune swappiness
       run: |
         sudo sysctl -w vm.swappiness=10
         sudo sysctl -w vm.vfs_cache_pressure=50
